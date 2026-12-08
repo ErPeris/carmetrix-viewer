@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-title" content="CarMetrix">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<title>CarMetrix · Visualizzatore sessioni</title>
+<style>
+:root{--bg:#0b0d12;--card:#141821;--line:#232838;--dim:#5a6273;--txt:#e6e9ef;--acc:#fcee0a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;padding:14px 12px calc(30px + env(safe-area-inset-bottom));background:var(--bg);color:var(--txt);
+  font-family:system-ui,-apple-system,sans-serif}
+h1{margin:0;font-size:1.05rem;letter-spacing:.16em;color:var(--acc)}
+.sub{color:var(--dim);font-size:.75rem;margin:.15rem 0 .9rem;font-family:ui-monospace,monospace;word-break:break-all}
+.open{display:block;text-align:center;background:var(--acc);color:#000;font-weight:700;border-radius:12px;
+  padding:.85rem;font-size:1rem;cursor:pointer;margin-bottom:.9rem}
+.open.small{display:inline-block;padding:.35rem .8rem;font-size:.78rem;margin:0;background:var(--card);color:var(--acc);border:1px solid var(--line)}
+input[type=file]{display:none}
+#drop{border:2px dashed var(--line);border-radius:14px;padding:2rem 1rem;text-align:center;color:var(--dim);font-size:.85rem;line-height:1.5}
+#drop.over{border-color:var(--acc);color:var(--txt)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:.45rem;margin-bottom:.9rem}
+.s{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:.45rem .3rem;text-align:center}
+.s b{display:block;font-size:1rem;font-variant-numeric:tabular-nums}.s span{font-size:.6rem;color:var(--dim);letter-spacing:.08em;text-transform:uppercase}
+.s.warn b{color:#ff9f27}.s.bad b{color:#ff003c}
+.bar{position:sticky;top:0;z-index:5;background:rgba(11,13,18,.94);backdrop-filter:blur(6px);padding:.45rem 0 .5rem;
+  display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:.5rem}
+.bar button{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;min-width:38px;height:34px;font-size:.95rem}
+#cur{flex:1;text-align:right;font-family:ui-monospace,monospace;font-size:.78rem;color:var(--acc);white-space:nowrap}
+#ov{width:100%;height:46px;display:block;background:#0f1219;border:1px solid var(--line);border-radius:8px;touch-action:none}
+#chips{display:flex;flex-wrap:wrap;gap:.3rem;margin:.6rem 0}
+#chips button{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:.22rem .5rem;font-size:.7rem;opacity:.35}
+#chips button.on{opacity:1;border-color:currentColor}
+.ch{position:relative;margin-bottom:.35rem}
+.ch canvas{width:100%;height:112px;display:block;background:#0f1219;border:1px solid var(--line);border-radius:9px;touch-action:pan-y}
+.ch .lb{position:absolute;left:8px;top:5px;font-size:.72rem;pointer-events:none;text-shadow:0 0 4px #000,0 0 4px #000}
+.ch .lb b{font-size:.9rem;font-variant-numeric:tabular-nums;margin-left:.3rem;color:var(--txt)}
+h2{font-size:.78rem;letter-spacing:.12em;color:var(--dim);margin:1.2rem 0 .5rem;font-weight:600}
+#gg{width:100%;max-width:420px;aspect-ratio:1;display:block;margin:0 auto;background:#0f1219;border:1px solid var(--line);border-radius:11px}
+.ft{color:var(--dim);font-size:.66rem;margin-top:1.2rem;text-align:center;line-height:1.5}
+.err{background:#2a1015;border:1px solid #ff003c;color:#ffb3c1;border-radius:9px;padding:.6rem;font-size:.8rem;margin-bottom:.8rem}
+</style>
+</head>
+<body>
+<h1>CARMETRIX</h1>
+<div class="sub" id="sub">Visualizzatore sessioni · offline</div>
+
+<div id="start">
+  <label class="open">Apri report sessione (.csv)<input type="file" id="f" accept=".csv,text/csv,text/plain,text/comma-separated-values"></label>
+  <div id="drop">Scegli il file CSV scaricato da CarMetrix<br>(oppure trascinalo qui da computer).<br><br>
+    Il file resta sul telefono: nulla viene inviato in rete.</div>
+</div>
+<div id="err" class="err" hidden></div>
+
+<div id="view" hidden>
+  <div class="stats" id="stats"></div>
+  <div class="bar">
+    <button id="zin" aria-label="Zoom avanti">+</button>
+    <button id="zout" aria-label="Zoom indietro">−</button>
+    <button id="zres" aria-label="Vista intera">Tutto</button>
+    <label class="open small">Altro file<input type="file" id="f2" accept=".csv,text/csv,text/plain,text/comma-separated-values"></label>
+    <div id="cur">—</div>
+  </div>
+  <canvas id="ov"></canvas>
+  <div id="chips"></div>
+  <div id="charts"></div>
+  <div id="ggwrap" hidden><h2>DIAGRAMMA G-G (IMU)</h2><canvas id="gg"></canvas></div>
+  <div class="ft">Tocca o trascina su un grafico per leggere i valori · pizzica per lo zoom<br>
+    Trascina la striscia in alto per spostarti nel tempo · le voci colorate accendono/spengono i grafici<br>
+    I km sono stimati integrando la velocità.</div>
+</div>
+
+<script>
+'use strict';
+// [colonna, etichetta, unità, colore, decimali]
+const SERIES = [
+  ['rpm','RPM','rpm','#00f0ff',0], ['speed','Velocità','km/h','#fcee0a',0],
+  ['coolant','Acqua','°C','#39e58c',0], ['oil','Olio','°C','#ff003c',0], ['trans','Cambio','°C','#ff6ec7',0],
+  ['iat','Aria asp. (IAT)','°C','#7dd3fc',0], ['ambient','Esterna','°C','#94a3b8',0],
+  ['boost','Boost','bar','#ff9f27',2], ['map','MAP','kPa','#fbbf24',0],
+  ['throttle','Acceleratore','%','#c77dff',0], ['load','Carico','%','#a78bfa',0],
+  ['maf','MAF','g/s','#2dd4bf',1], ['power','Potenza','CV','#f472b6',0],
+  ['battery','Batteria','V','#a3e635',2], ['stft','STFT','%','#60a5fa',1], ['ltft','LTFT','%','#3b82f6',1],
+  ['timing','Anticipo','°','#e879f9',1], ['knock','Knock','ev','#ff003c',0],
+  ['fuel','Carburante','%','#facc15',0], ['range','Autonomia','km','#84cc16',0],
+  ['hvsoc','HV SOC','%','#22d3ee',0], ['hvtemp','HV temp','°C','#fb7185',0],
+  ['glat','G laterale','g','#f97316',2], ['glon','G longit.','g','#f43f5e',2],
+];
+const DEFAULT_ON = ['rpm','speed','coolant','oil','trans','boost','throttle','battery','glat','glon','knock'];
+
+let D = null, on = {}, view = [0, 1], cursor = null, fileName = '';
+const $ = id => document.getElementById(id);
+
+// ── Parsing ──────────────────────────────────────────────────────────
+function parse(text) {
+  text = text.replace(/^\uFEFF/, '').replace(/\r/g, '');
+  const lines = text.trim().split('\n');
+  if (lines.length < 3) throw new Error('Log troppo corto (meno di 2 campioni).');
+  const sep = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+  const idx = {};
+  lines[0].split(sep).forEach((h, i) => idx[h.trim().toLowerCase()] = i);
+  if (idx.t_ms == null) throw new Error('Formato non riconosciuto: manca la colonna t_ms. È un report CarMetrix?');
+  const t = [], cols = {}, marks = [], iso = [], mil = [], dtc = [];
+  SERIES.forEach(s => cols[s[0]] = []);
+  let t0 = null;
+  for (let i = 1; i < lines.length; i++) {
+    const c = lines[i].split(sep), tm = parseFloat(c[idx.t_ms]);
+    if (c.length < 2 || !isFinite(tm)) continue;
+    if (t0 === null) t0 = tm;
+    if (t.length && tm < t0 + t[t.length - 1] * 60000) continue;   // riga fuori ordine (reboot a metà)
+    const tmin = (tm - t0) / 60000;
+    t.push(tmin);
+    for (const s of SERIES) {
+      const col = idx[s[0]];
+      const v = col != null ? parseFloat(c[col]) : NaN;
+      cols[s[0]].push(isFinite(v) ? v : null);
+    }
+    iso.push(idx.iso != null ? (c[idx.iso] || '').trim() : '');
+    mil.push(idx.mil != null ? parseInt(c[idx.mil], 10) || 0 : 0);
+    dtc.push(idx.dtc != null ? parseInt(c[idx.dtc], 10) || 0 : 0);
+    if (idx.mark != null) { const mk = parseInt(c[idx.mark], 10); if (isFinite(mk) && mk > 0) marks.push([tmin, mk]); }
+  }
+  if (t.length < 2) throw new Error('Nessun campione valido nel file.');
+  const range = {}, present = [];
+  for (const s of SERIES) {
+    let lo = Infinity, hi = -Infinity, n = 0, sum = 0;
+    for (const v of cols[s[0]]) if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; n++; sum += v; }
+    range[s[0]] = { lo, hi, n, avg: n ? sum / n : NaN };
+    if (n) present.push(s[0]);
+  }
+  return { t, cols, marks, iso, mil, dtc, range, present };
+}
+
+// ── Utilità ──────────────────────────────────────────────────────────
+const fmt = (v, d) => v == null || !isFinite(v) ? '—' : v.toFixed(d);
+function hms(min) {
+  const s = Math.max(0, Math.round(min * 60));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0');
+}
+function idxAt(tm) {           // primo indice con t >= tm (ricerca binaria)
+  let a = 0, b = D.t.length - 1;
+  while (a < b) { const m = (a + b) >> 1; if (D.t[m] < tm) a = m + 1; else b = m; }
+  return a;
+}
+function nearest(tm) {
+  const i = idxAt(tm);
+  return i > 0 && Math.abs(D.t[i - 1] - tm) < Math.abs(D.t[i] - tm) ? i - 1 : i;
+}
+function clockAt(i) {
+  const s = D.iso[i]; if (!s) return '';
+  const m = s.match(/T(\d\d:\d\d:\d\d)/); return m ? m[1] : '';
+}
+function fitCanvas(cv) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, r.height];
+}
+
+// ── Riepilogo ────────────────────────────────────────────────────────
+function stats() {
+  const sp = D.cols.speed, rp = D.cols.rpm, R = D.range;
+  let km = 0, moving = 0;
+  for (let i = 1; i < D.t.length; i++) {
+    const dt = D.t[i] - D.t[i - 1];
+    if (dt > 0.5) continue;                                 // buco nel log: non integrare
+    if (sp[i] != null && sp[i - 1] != null) { km += (sp[i] + sp[i - 1]) / 2 * dt / 60; if (sp[i] > 2) moving += dt; }
+  }
+  let gmax = 0;
+  for (let i = 0; i < D.t.length; i++) {
+    const a = D.cols.glat[i], b = D.cols.glon[i];
+    if (a != null && b != null) gmax = Math.max(gmax, Math.hypot(a, b));
+  }
+  const dur = D.t[D.t.length - 1];
+  const cells = [
+    [hms(dur), 'Durata'], [km.toFixed(1), 'km (stima)'],
+    [R.speed.n ? Math.round(R.speed.hi) : '—', 'V max km/h'],
+    [moving > 0.2 ? Math.round(km / (moving / 60)) : '—', 'V media in moto'],
+    [R.rpm.n ? Math.round(R.rpm.hi) : '—', 'RPM max'],
+  ];
+  if (R.coolant.n) cells.push([Math.round(R.coolant.hi) + '°', 'Acqua max', R.coolant.hi >= 105 ? 'bad' : R.coolant.hi >= 100 ? 'warn' : '']);
+  if (R.oil.n) cells.push([Math.round(R.oil.hi) + '°', 'Olio max', R.oil.hi >= 140 ? 'bad' : R.oil.hi >= 120 ? 'warn' : '']);
+  if (R.trans.n) cells.push([Math.round(R.trans.hi) + '°', 'Cambio max', R.trans.hi >= 110 ? 'bad' : R.trans.hi >= 90 ? 'warn' : '']);
+  if (R.boost.n) cells.push([R.boost.hi.toFixed(2), 'Boost max bar']);
+  if (R.power.n) cells.push([Math.round(R.power.hi), 'Potenza max CV']);
+  if (R.battery.n) cells.push([R.battery.lo.toFixed(1) + '–' + R.battery.hi.toFixed(1), 'Batteria V', R.battery.lo < 11.8 ? 'warn' : '']);
+  if (gmax > 0) cells.push([gmax.toFixed(2), 'G max']);
+  if (R.knock.n && R.knock.hi > 0) cells.push([Math.round(R.knock.hi), 'Knock max', R.knock.hi >= 4 ? 'bad' : 'warn']);
+  const dtcMax = D.dtc.reduce((m, x) => Math.max(m, x), 0), milOn = D.mil.some(x => x);
+  if (milOn || dtcMax) cells.push([milOn ? 'ON' : 'off', 'Spia MIL · DTC ' + dtcMax, 'bad']);
+  if (D.marks.length) cells.push([D.marks.length, 'Segnalibri']);
+  $('stats').innerHTML = cells.map(c => `<div class="s ${c[2] || ''}"><b>${c[0]}</b><span>${c[1]}</span></div>`).join('');
+  const start = D.iso.find(x => x);
+  $('sub').textContent = fileName + (start ? ' · ' + start.replace('T', ' ') : '') + ' · ' + D.t.length + ' campioni';
+}
+
+// ── Grafici ──────────────────────────────────────────────────────────
+function buildUI() {
+  const chips = $('chips'), charts = $('charts'); chips.innerHTML = ''; charts.innerHTML = '';
+  on = {};
+  for (const s of SERIES) {
+    if (!D.present.includes(s[0])) continue;
+    const R = D.range[s[0]];
+    on[s[0]] = DEFAULT_ON.includes(s[0]);
+    const b = document.createElement('button');
+    b.textContent = s[1]; b.style.color = s[3]; b.className = on[s[0]] ? 'on' : '';
+    b.onclick = () => { on[s[0]] = !on[s[0]]; b.className = on[s[0]] ? 'on' : ''; layout(); };
+    chips.appendChild(b);
+    const w = document.createElement('div'); w.className = 'ch'; w.id = 'ch_' + s[0];
+    w.innerHTML = `<canvas></canvas><div class="lb" style="color:${s[3]}">${s[1]}<b></b> <span style="color:var(--dim)">${s[2]}</span></div>`;
+    charts.appendChild(w);
+    attachGestures(w.querySelector('canvas'));
+  }
+  layout();
+}
+function layout() {
+  for (const s of SERIES) { const w = $('ch_' + s[0]); if (w) w.hidden = !on[s[0]]; }
+  drawAll();
+}
+function drawAll() { drawOverview(); for (const s of SERIES) if (on[s[0]]) drawChart(s); drawGG(); readout(); }
+
+function drawChart(s) {
+  const cv = $('ch_' + s[0]).querySelector('canvas');
+  const [g, W, H] = fitCanvas(cv);
+  g.clearRect(0, 0, W, H);
+  const arr = D.cols[s[0]], [a, b] = view;
+  const i0 = Math.max(0, idxAt(a) - 1), i1 = Math.min(D.t.length - 1, idxAt(b));
+  // scala Y sulla finestra visibile, con un filo di margine
+  let lo = Infinity, hi = -Infinity;
+  for (let i = i0; i <= i1; i++) { const v = arr[i]; if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+  if (lo === Infinity) { g.fillStyle = '#5a6273'; g.font = '11px system-ui'; g.fillText('nessun dato in questa finestra', 10, H - 10); return; }
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const top = 22, bot = 14, ph = H - top - bot;
+  const X = tm => (tm - a) / (b - a) * W, Y = v => top + (1 - (v - lo) / (hi - lo)) * ph;
+  // griglia + scala
+  g.strokeStyle = '#1b2030'; g.lineWidth = 1; g.fillStyle = '#5a6273'; g.font = '10px ui-monospace,monospace';
+  g.textAlign = 'right';
+  for (let k = 0; k <= 2; k++) {
+    const v = lo + (hi - lo) * k / 2, y = Y(v);
+    g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
+    g.fillText(fmt(v, s[4]), W - 4, y - 2);
+  }
+  if (lo < 0 && hi > 0) { g.strokeStyle = '#2c3346'; g.beginPath(); g.moveTo(0, Y(0)); g.lineTo(W, Y(0)); g.stroke(); }
+  g.textAlign = 'left'; g.fillText(hms(a), 4, H - 3); g.textAlign = 'right'; g.fillText(hms(b), W - 4, H - 3);
+  // segnalibri
+  g.strokeStyle = 'rgba(252,238,10,.45)'; g.setLineDash([3, 3]);
+  for (const [tm] of D.marks) if (tm >= a && tm <= b) { g.beginPath(); g.moveTo(X(tm), top); g.lineTo(X(tm), H - bot); g.stroke(); }
+  g.setLineDash([]);
+  // curva: min/max per colonna di pixel quando i campioni sono più dei pixel
+  g.strokeStyle = s[3]; g.lineWidth = 1.5; g.lineJoin = 'round'; g.beginPath();
+  const dense = (i1 - i0) > W * 1.5;
+  let pen = false;
+  if (!dense) {
+    for (let i = i0; i <= i1; i++) {
+      const v = arr[i];
+      if (v == null || (i > i0 && D.t[i] - D.t[i - 1] > 0.5)) { pen = false; if (v == null) continue; }
+      const x = X(D.t[i]), y = Y(v);
+      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+    }
+  } else {
+    let px = -1, mn = 0, mx = 0, has = false, lastT = -1;
+    const flush = () => { if (!has) return; const yA = Y(mx), yB = Y(mn); pen ? g.lineTo(px + .5, yA) : g.moveTo(px + .5, yA); g.lineTo(px + .5, yB); pen = true; };
+    for (let i = i0; i <= i1; i++) {
+      const v = arr[i], p = Math.floor(X(D.t[i]));
+      if (lastT >= 0 && D.t[i] - lastT > 0.5) { flush(); has = false; pen = false; }
+      if (p !== px) { flush(); px = p; has = false; }
+      if (v == null) continue;
+      if (!has) { mn = mx = v; has = true; } else { if (v < mn) mn = v; if (v > mx) mx = v; }
+      lastT = D.t[i];
+    }
+    flush();
+  }
+  g.stroke();
+  // cursore
+  if (cursor != null && cursor >= a && cursor <= b) {
+    const i = nearest(cursor), x = X(D.t[i]);
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, top - 6); g.lineTo(x, H - bot); g.stroke();
+    if (arr[i] != null) { g.fillStyle = s[3]; g.beginPath(); g.arc(x, Y(arr[i]), 3.5, 0, 7); g.fill(); }
+  }
+}
+
+function drawOverview() {
+  const cv = $('ov'), [g, W, H] = fitCanvas(cv);
+  g.clearRect(0, 0, W, H);
+  const key = D.range.speed.n ? 'speed' : D.present[0], arr = D.cols[key], R = D.range[key];
+  const T = D.t[D.t.length - 1] || 1, span = R.hi - R.lo || 1;
+  g.strokeStyle = '#3a4256'; g.lineWidth = 1; g.beginPath();
+  let pen = false;
+  for (let i = 0; i < D.t.length; i += Math.max(1, Math.floor(D.t.length / (W * 2)))) {
+    const v = arr[i]; if (v == null) { pen = false; continue; }
+    const x = D.t[i] / T * W, y = H - 4 - (v - R.lo) / span * (H - 8);
+    pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+  }
+  g.stroke();
+  g.fillStyle = 'rgba(252,238,10,.6)';
+  for (const [tm] of D.marks) g.fillRect(tm / T * W - 1, 0, 2, 6);
+  const xa = view[0] / T * W, xb = view[1] / T * W;
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, xa, H); g.fillRect(xb, 0, W - xb, H);
+  g.strokeStyle = '#fcee0a'; g.lineWidth = 1.5; g.strokeRect(xa + .75, .75, Math.max(2, xb - xa - 1.5), H - 1.5);
+  if (cursor != null) { g.fillStyle = '#fff'; g.fillRect(cursor / T * W - .5, 0, 1, H); }
+}
+
+function drawGG() {
+  const ok = D.range.glat.n && D.range.glon.n && (D.range.glat.hi - D.range.glat.lo > 0.02);
+  $('ggwrap').hidden = !ok; if (!ok) return;
+  const cv = $('gg'), [g, W, H] = fitCanvas(cv);
+  g.clearRect(0, 0, W, H);
+  let m = 0.5;
+  for (let i = 0; i < D.t.length; i++) { const a = D.cols.glat[i], b = D.cols.glon[i]; if (a != null) m = Math.max(m, Math.abs(a)); if (b != null) m = Math.max(m, Math.abs(b)); }
+  m = Math.ceil(m * 4) / 4;
+  const cx = W / 2, cy = H / 2, r = Math.min(W, H) / 2 - 18, k = r / m;
+  g.strokeStyle = '#1f2433'; g.fillStyle = '#5a6273'; g.font = '10px ui-monospace,monospace'; g.textAlign = 'left';
+  for (let q = 0.25; q <= m + 1e-6; q += 0.25) { g.beginPath(); g.arc(cx, cy, q * k, 0, 7); g.stroke(); g.fillText(q.toFixed(2) + 'g', cx + q * k * .707 + 3, cy - q * k * .707 - 3); }
+  g.beginPath(); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r); g.stroke();
+  g.textAlign = 'center'; g.fillText('accelera', cx, 12); g.fillText('frena', cx, H - 4);
+  g.textAlign = 'left'; g.fillText('sx', 4, cy - 4); g.textAlign = 'right'; g.fillText('dx', W - 4, cy - 4);
+  const [a, b] = view, i0 = idxAt(a), i1 = Math.min(D.t.length - 1, idxAt(b));
+  g.fillStyle = 'rgba(249,115,22,.35)';
+  for (let i = i0; i <= i1; i++) {
+    const la = D.cols.glat[i], lo = D.cols.glon[i]; if (la == null || lo == null) continue;
+    g.fillRect(cx + la * k - 1.2, cy - lo * k - 1.2, 2.4, 2.4);
+  }
+  if (cursor != null) {
+    const i = nearest(cursor), la = D.cols.glat[i], lo = D.cols.glon[i];
+    if (la != null && lo != null) { g.fillStyle = '#fff'; g.beginPath(); g.arc(cx + la * k, cy - lo * k, 5, 0, 7); g.fill(); }
+  }
+}
+
+function readout() {
+  if (cursor == null) {
+    $('cur').textContent = hms(view[0]) + ' → ' + hms(view[1]);
+    for (const s of SERIES) { const w = $('ch_' + s[0]); if (w) w.querySelector('b').textContent = ''; }
+    return;
+  }
+  const i = nearest(cursor), ck = clockAt(i);
+  $('cur').textContent = hms(D.t[i]) + (ck ? '  ·  ' + ck : '');
+  for (const s of SERIES) { const w = $('ch_' + s[0]); if (w) w.querySelector('b').textContent = fmt(D.cols[s[0]][i], s[4]); }
+}
+
+// ── Zoom / pan / cursore ─────────────────────────────────────────────
+const T = () => D.t[D.t.length - 1] || 1;
+function setView(a, b) {
+  const tot = T(), minSpan = Math.min(tot, 0.25);       // non oltre 15 s di finestra
+  let span = Math.max(minSpan, Math.min(tot, b - a));
+  a = Math.max(0, Math.min(tot - span, a)); view = [a, a + span];
+}
+function zoom(f, center) {
+  const c = center != null ? center : (cursor != null ? cursor : (view[0] + view[1]) / 2);
+  const span = (view[1] - view[0]) * f, rel = (c - view[0]) / (view[1] - view[0]);
+  setView(c - span * rel, c - span * rel + span); drawAll();
+}
+$('zin').onclick = () => zoom(0.5);
+$('zout').onclick = () => zoom(2);
+$('zres').onclick = () => { setView(0, T()); drawAll(); };
+
+let raf = 0;
+const redraw = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawAll(); }); };
+
+function attachGestures(cv) {
+  const pts = new Map(); let pinch = null;
+  const tAt = x => { const r = cv.getBoundingClientRect(); return view[0] + (x - r.left) / r.width * (view[1] - view[0]); };
+  cv.addEventListener('pointerdown', e => {
+    pts.set(e.pointerId, e.clientX);
+    if (pts.size === 2) {
+      const xs = [...pts.values()];
+      pinch = { d: Math.abs(xs[0] - xs[1]) || 1, v: view.slice(), c: tAt((xs[0] + xs[1]) / 2) };
+      cv.style.touchAction = 'none';
+    } else { cursor = tAt(e.clientX); redraw(); }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, e.clientX);
+    if (pinch && pts.size === 2) {
+      const xs = [...pts.values()], d = Math.abs(xs[0] - xs[1]) || 1;
+      const span = (pinch.v[1] - pinch.v[0]) * pinch.d / d, rel = (pinch.c - pinch.v[0]) / (pinch.v[1] - pinch.v[0]);
+      setView(pinch.c - span * rel, pinch.c - span * rel + span); redraw();
+    } else if (pts.size === 1) {
+      cursor = tAt(e.clientX); redraw();
+    }
+  });
+  const end = e => { pts.delete(e.pointerId); if (pts.size < 2) { pinch = null; cv.style.touchAction = 'pan-y'; } };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end); cv.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') end(e); });
+  // da computer: Ctrl/Shift + rotellina = zoom (la rotellina da sola scorre la pagina)
+  cv.addEventListener('wheel', e => { if (!e.ctrlKey && !e.shiftKey) return; e.preventDefault(); zoom((e.deltaY || e.deltaX) > 0 ? 1.25 : 0.8, tAt(e.clientX)); }, { passive: false });
+}
+(function overviewGestures() {
+  const cv = $('ov'); let drag = null;
+  const tAt = x => { const r = cv.getBoundingClientRect(); return (x - r.left) / r.width * T(); };
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId);
+    const tm = tAt(e.clientX), span = view[1] - view[0];
+    if (tm < view[0] || tm > view[1]) setView(tm - span / 2, tm + span / 2);
+    drag = { x: tm, v: view.slice() }; redraw();
+  });
+  cv.addEventListener('pointermove', e => { if (!drag) return; const d = tAt(e.clientX) - drag.x; setView(drag.v[0] + d, drag.v[1] + d); redraw(); });
+  const end = () => drag = null; cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+})();
+window.addEventListener('resize', () => D && redraw());
+
+// ── Caricamento file ─────────────────────────────────────────────────
+function load(file) {
+  if (!file) return;
+  $('err').hidden = true;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      D = parse(String(rd.result)); fileName = file.name; cursor = null;
+      view = [0, T()];
+      $('start').hidden = true; $('view').hidden = false;
+      stats(); buildUI(); window.scrollTo(0, 0);
+    } catch (ex) { $('err').textContent = ex.message; $('err').hidden = false; }
+  };
+  rd.onerror = () => { $('err').textContent = 'Impossibile leggere il file.'; $('err').hidden = false; };
+  rd.readAsText(file);
+}
+$('f').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
+$('f2').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); drop.classList.remove('over'); }));
+document.addEventListener('drop', e => load(e.dataTransfer.files[0]));
+</script>
+</body>
+</html>
