@@ -39,6 +39,9 @@ input[type=file]{display:none}
 .ch .lb{position:absolute;left:8px;top:5px;font-size:.72rem;pointer-events:none;text-shadow:0 0 4px #000,0 0 4px #000}
 .ch .lb b{font-size:.9rem;font-variant-numeric:tabular-nums;margin-left:.3rem;color:var(--txt)}
 h2{font-size:.78rem;letter-spacing:.12em;color:var(--dim);margin:1.2rem 0 .5rem;font-weight:600}
+#map{width:100%;height:62vh;max-height:520px;min-height:260px;display:block;background:#0f1219;border:1px solid var(--line);border-radius:11px;touch-action:pan-y}
+.maprow{display:flex;gap:.5rem;align-items:center;margin-top:.4rem;font-size:.66rem;color:var(--dim)}
+.maprow button{background:var(--card);color:var(--acc);border:1px solid var(--line);border-radius:8px;padding:.35rem .7rem;font-size:.74rem;white-space:nowrap}
 #gg{width:100%;max-width:420px;aspect-ratio:1;display:block;margin:0 auto;background:#0f1219;border:1px solid var(--line);border-radius:11px}
 .ft{color:var(--dim);font-size:.66rem;margin-top:1.2rem;text-align:center;line-height:1.5}
 .err{background:#2a1015;border:1px solid #ff003c;color:#ffb3c1;border-radius:9px;padding:.6rem;font-size:.8rem;margin-bottom:.8rem}
@@ -67,10 +70,13 @@ h2{font-size:.78rem;letter-spacing:.12em;color:var(--dim);margin:1.2rem 0 .5rem;
   <canvas id="ov"></canvas>
   <div id="chips"></div>
   <div id="charts"></div>
+  <div id="mapwrap" hidden><h2>PERCORSO (GPS)</h2><canvas id="map"></canvas>
+    <div class="maprow"><button id="tiles">Mostra la mappa</button><span id="mapnote">Colore = velocità (blu piano, rosso forte) · verde la partenza, bianco l'arrivo · in evidenza il tratto zoomato · tocca il percorso per leggere i valori</span></div></div>
   <div id="ggwrap" hidden><h2>DIAGRAMMA G-G (IMU)</h2><canvas id="gg"></canvas></div>
   <div class="ft">Tocca o trascina su un grafico per leggere i valori · pizzica per lo zoom<br>
     Trascina la striscia in alto per spostarti nel tempo · le voci colorate accendono/spengono i grafici<br>
-    I km sono stimati integrando la velocità.</div>
+    I km sono stimati integrando la velocità (misurati dal GPS quando il log ha il percorso).<br>
+    La mappa sotto il percorso si scarica da OpenStreetMap solo se la chiedi col suo tasto.</div>
 </div>
 
 <script>
@@ -88,6 +94,7 @@ const SERIES = [
   ['fuel','Carburante','%','#facc15',0], ['range','Autonomia','km','#84cc16',0],
   ['hvsoc','HV SOC','%','#22d3ee',0], ['hvtemp','HV temp','°C','#fb7185',0],
   ['glat','G laterale','g','#f97316',2], ['glon','G longit.','g','#f43f5e',2],
+  ['gps_kmh','Velocità GPS','km/h','#fde68a',0],
 ];
 const DEFAULT_ON = ['rpm','speed','coolant','oil','trans','boost','throttle','battery','glat','glon','knock'];
 
@@ -103,7 +110,7 @@ function parse(text) {
   const idx = {};
   lines[0].split(sep).forEach((h, i) => idx[h.trim().toLowerCase()] = i);
   if (idx.t_ms == null) throw new Error('Formato non riconosciuto: manca la colonna t_ms. È un report CarMetrix?');
-  const t = [], cols = {}, marks = [], iso = [], mil = [], dtc = [];
+  const t = [], cols = {}, marks = [], iso = [], mil = [], dtc = [], gla = [], glo = [];
   SERIES.forEach(s => cols[s[0]] = []);
   let t0 = null;
   for (let i = 1; i < lines.length; i++) {
@@ -118,6 +125,10 @@ function parse(text) {
       const v = col != null ? parseFloat(c[col]) : NaN;
       cols[s[0]].push(isFinite(v) ? v : null);
     }
+    // Percorso (CarMetrix Amoled 0.9.900, schede col GPS): gps_lat/gps_lon, vuoti senza fix
+    const la = idx.gps_lat != null ? parseFloat(c[idx.gps_lat]) : NaN, lo = idx.gps_lon != null ? parseFloat(c[idx.gps_lon]) : NaN;
+    const okP = isFinite(la) && isFinite(lo) && !(la === 0 && lo === 0) && Math.abs(la) < 85;
+    gla.push(okP ? la : null); glo.push(okP ? lo : null);
     iso.push(idx.iso != null ? (c[idx.iso] || '').trim() : '');
     mil.push(idx.mil != null ? parseInt(c[idx.mil], 10) || 0 : 0);
     dtc.push(idx.dtc != null ? parseInt(c[idx.dtc], 10) || 0 : 0);
@@ -131,7 +142,25 @@ function parse(text) {
     range[s[0]] = { lo, hi, n, avg: n ? sum / n : NaN };
     if (n) present.push(s[0]);
   }
-  return { t, cols, marks, iso, mil, dtc, range, present };
+  return { t, cols, marks, iso, mil, dtc, range, present, gps: route(t, gla, glo) };
+}
+
+// Percorso proiettato una volta (Web Mercator, pixel a zoom 0) + km misurati.
+function route(t, la, lo) {
+  const P = [];
+  let km = 0, prev = -1;
+  for (let i = 0; i < t.length; i++) {
+    if (la[i] == null) continue;
+    const r = la[i] * Math.PI / 180;
+    P.push({ i, x: (lo[i] + 180) / 360 * 256, y: (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) * 128 });
+    if (prev >= 0 && t[i] - t[prev] <= 0.5) {
+      const q = Math.PI / 180, dA = (la[i] - la[prev]) * q, dO = (lo[i] - lo[prev]) * q;
+      const h = Math.sin(dA / 2) ** 2 + Math.cos(la[prev] * q) * Math.cos(la[i] * q) * Math.sin(dO / 2) ** 2;
+      km += 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+    prev = i;
+  }
+  return P.length >= 2 ? { P, km } : null;
 }
 
 // ── Utilità ──────────────────────────────────────────────────────────
@@ -178,7 +207,8 @@ function stats() {
   }
   const dur = D.t[D.t.length - 1];
   const cells = [
-    [hms(dur), 'Durata'], [km.toFixed(1), 'km (stima)'],
+    [hms(dur), 'Durata'],
+    D.gps && D.gps.km > 0.2 ? [D.gps.km.toFixed(1), 'km (GPS)'] : [km.toFixed(1), 'km (stima)'],
     [R.speed.n ? Math.round(R.speed.hi) : '—', 'V max km/h'],
     [moving > 0.2 ? Math.round(km / (moving / 60)) : '—', 'V media in moto'],
     [R.rpm.n ? Math.round(R.rpm.hi) : '—', 'RPM max'],
@@ -222,7 +252,85 @@ function layout() {
   for (const s of SERIES) { const w = $('ch_' + s[0]); if (w) w.hidden = !on[s[0]]; }
   drawAll();
 }
-function drawAll() { drawOverview(); for (const s of SERIES) if (on[s[0]]) drawChart(s); drawGG(); readout(); }
+function drawAll() { drawOverview(); for (const s of SERIES) if (on[s[0]]) drawChart(s); drawMap(); drawGG(); readout(); }
+
+// ── Percorso ─────────────────────────────────────────────────────────
+let tilesOn = false, mapXf = null;
+const tileImgs = {};
+function drawMap() {
+  const G = D.gps;
+  $('mapwrap').hidden = !G; if (!G) return;
+  const cv = $('map'), [g, W, H] = fitCanvas(cv);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of G.P) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  const PAD = 22; let z = 0;
+  while (z < 17 && (x1 - x0) * 2 ** (z + 1) <= W - 2 * PAD && (y1 - y0) * 2 ** (z + 1) <= H - 2 * PAD) z++;
+  const k = 2 ** z, cx = (x0 + x1) / 2 * k, cy = (y0 + y1) / 2 * k;
+  const X = p => p.x * k - cx + W / 2, Y = p => p.y * k - cy + H / 2;
+  mapXf = { X, Y };
+  g.fillStyle = '#0f1219'; g.fillRect(0, 0, W, H);
+  let drawn = 0;
+  if (tilesOn) {
+    const n = 2 ** z, dark = 'filter' in g;
+    for (let ty = Math.max(0, Math.floor((cy - H / 2) / 256)); ty <= Math.min(n - 1, Math.floor((cy + H / 2) / 256)); ty++)
+      for (let tx = Math.floor((cx - W / 2) / 256); tx <= Math.floor((cx + W / 2) / 256); tx++) {
+        const key = z + '/' + (((tx % n) + n) % n) + '/' + ty;
+        let im = tileImgs[key];
+        if (!im) { im = tileImgs[key] = new Image(); im.onload = () => { im.ok = true; requestAnimationFrame(drawMap); }; im.src = 'https://tile.openstreetmap.org/' + key + '.png'; }
+        if (!im.ok) continue;
+        if (dark) g.filter = 'invert(1) hue-rotate(180deg) brightness(.75) contrast(.9) saturate(.5)';
+        g.drawImage(im, tx * 256 - cx + W / 2, ty * 256 - cy + H / 2, 256, 256);
+        g.filter = 'none'; drawn++;
+      }
+    if (drawn) { g.fillStyle = dark ? 'rgba(15,18,25,.25)' : 'rgba(15,18,25,.6)'; g.fillRect(0, 0, W, H); }
+  }
+  const sp = D.range.gps_kmh.n ? D.cols.gps_kmh : D.cols.speed;
+  const vMax = D.range.gps_kmh.n ? D.range.gps_kmh.hi : D.range.speed.hi;
+  const col = v => v == null || !(vMax > 0) ? '#7dd3fc' : 'hsl(' + Math.round(200 - 200 * Math.min(1, v / vMax)) + ',95%,' + Math.round(58 - 6 * Math.min(1, v / vMax)) + '%)';
+  const T = D.t, full = view[0] <= 0 && view[1] >= T[T.length - 1];
+  const gap = (a, b) => T[b.i] - T[a.i] > 0.5;
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(0,0,0,.75)'; g.lineWidth = 6.5; g.beginPath();
+  G.P.forEach((p, j) => j && !gap(G.P[j - 1], p) ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p)));
+  g.stroke();
+  for (let j = 1; j < G.P.length; j++) {
+    const a = G.P[j - 1], b = G.P[j]; if (gap(a, b)) continue;
+    const inV = full || (T[b.i] >= view[0] && T[a.i] <= view[1]);
+    g.globalAlpha = inV ? 1 : 0.28; g.lineWidth = inV ? 3.5 : 2.5;
+    g.strokeStyle = col(sp[b.i]); g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
+  }
+  g.globalAlpha = 1;
+  const dot = (p, f, r, rad) => { g.beginPath(); g.arc(X(p), Y(p), rad || 6.5, 0, 7); g.fillStyle = f; g.fill(); g.lineWidth = 2.5; g.strokeStyle = r; g.stroke(); };
+  dot(G.P[G.P.length - 1], '#fff', '#ff003c'); dot(G.P[0], '#39e58c', '#0b0d12');
+  if (cursor != null) {
+    const i = nearest(cursor); let best = null;
+    for (const p of G.P) if (!best || Math.abs(p.i - i) < Math.abs(best.i - i)) best = p;
+    if (best && Math.abs(T[best.i] - T[i]) < 0.1) dot(best, '#fcee0a', '#000', 7.5);
+  }
+  if (vMax > 0) {
+    const gr = g.createLinearGradient(10, 0, 110, 0);
+    for (let q = 0; q <= 4; q++) gr.addColorStop(q / 4, col(vMax * q / 4));
+    g.fillStyle = 'rgba(11,13,18,.7)'; g.fillRect(4, H - 26, 114, 22);
+    g.fillStyle = gr; g.fillRect(10, H - 22, 100, 5);
+    g.fillStyle = 'rgba(230,233,239,.85)'; g.font = '10px ui-monospace,monospace';
+    g.textAlign = 'left'; g.fillText('0', 10, H - 7); g.textAlign = 'right'; g.fillText(Math.round(vMax) + ' km/h', 110, H - 7);
+  }
+  if (drawn) {
+    g.font = '9px sans-serif'; g.textAlign = 'right';
+    const s = '\u00a9 OpenStreetMap contributors', w = g.measureText(s).width;
+    g.fillStyle = 'rgba(11,13,18,.7)'; g.fillRect(W - w - 8, 0, w + 8, 14);
+    g.fillStyle = 'rgba(230,233,239,.8)'; g.fillText(s, W - 4, 10);
+  }
+  g.textAlign = 'left';
+}
+$('tiles').onclick = () => { tilesOn = !tilesOn; $('tiles').textContent = tilesOn ? 'Nascondi la mappa' : 'Mostra la mappa'; drawMap(); };
+$('map').addEventListener('click', e => {           // tocco sul percorso = cursore in quel punto
+  if (!D || !D.gps || !mapXf) return;
+  const r = $('map').getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  let best = null, bd = 30 * 30;
+  for (const p of D.gps.P) { const d = (mapXf.X(p) - mx) ** 2 + (mapXf.Y(p) - my) ** 2; if (d < bd) { bd = d; best = p; } }
+  cursor = best ? D.t[best.i] : null; drawAll();
+});
 
 function drawChart(s) {
   const cv = $('ch_' + s[0]).querySelector('canvas');
